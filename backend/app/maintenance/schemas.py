@@ -10,7 +10,7 @@ from app.core.schemas import ORMBaseModel, TrimmedBaseModel
 from app.users.schemas import UserShortOut
 
 
-UtcDatetime: type[datetime] = Annotated[
+type UtcDatetime = Annotated[
     datetime,
     AfterValidator(ensure_utc_datetime),
 ]

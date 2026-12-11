@@ -27,6 +27,7 @@ from app.sources.router import router as sources_router
 from app.iot.router import router as iot_router
 from app.telemetry.router import router as telemetry_router
 from app.maintenance.router import router as maintenance_router
+from app.admin.router import router as admin_router
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -44,6 +45,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Running the WattsMetric Backend API")
     yield
     logger.info("Stopping WattsMetric Backend API")
+
 
 app: FastAPI = FastAPI(
     title=settings.PROJECT_NAME + " API",
@@ -99,6 +101,12 @@ app.include_router(
     maintenance_router,
     prefix="/api/v1/maintenance",
     tags=["Maintenance"],
+    responses=COMMON_RESPONSES,
+)
+app.include_router(
+    admin_router,
+    prefix="/api/v1/admin",
+    tags=["Administration"],
     responses=COMMON_RESPONSES,
 )
 

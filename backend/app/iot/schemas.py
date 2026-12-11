@@ -7,7 +7,7 @@ from pydantic import Field, AfterValidator
 from app.core.utils import normalise_mac_address
 from app.core.schemas import ORMBaseModel, TrimmedBaseModel
 
-MacAddress: type[str] = Annotated[
+type MacAddress = Annotated[
     str,
     Field(
         ...,

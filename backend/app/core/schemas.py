@@ -6,7 +6,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from app.core.utils import ensure_utc_datetime
 
 
-T: TypeVar = TypeVar("T")
+T = TypeVar("T")
 
 type UtcDatetime = Annotated[
     datetime,

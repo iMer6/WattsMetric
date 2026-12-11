@@ -41,6 +41,10 @@ class Permission(str, Enum):
     CREATE_USERS = "users:create"
     MANAGE_USERS = "users:manage"
     MANAGE_ROLES = "roles:manage"
+    MANAGE_SETTINGS = "settings:manage"
+    VIEW_AUDIT = "audit:view"
+    MANAGE_SYSTEM = "system:manage"
+    MANAGE_BACKUP = "backup:manage"
 
 
 class SourceStatus(str, Enum):

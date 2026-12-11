@@ -36,12 +36,12 @@ async def require_test_profile_manager(
     return current_user
 
 
-TestProfileManagerUser: type[User] = Annotated[
+type TestProfileManagerUser = Annotated[
     User,
     Depends(require_test_profile_manager)
 ]
 
-AnalyticsReadableSource: type[Source] = Annotated[
+type AnalyticsReadableSource = Annotated[
     Source,
     Depends(
         require_source_access(

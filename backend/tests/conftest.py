@@ -64,9 +64,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     connection: AsyncConnection = await test_engine.connect()
     transaction: AsyncTransaction = await connection.begin()
     session = TestingSessionLocal(bind=connection)
-
     yield session
-
     await session.close()
     await transaction.rollback()
     await connection.close()
@@ -77,6 +75,7 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     """
     HTTP client with a spoofed database session.
     """
+    
     async def _override_get_async_session() -> AsyncGenerator[AsyncSession, None]:
         try:
             yield db_session

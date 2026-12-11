@@ -40,6 +40,10 @@ ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
         Permission.CREATE_USERS,
         Permission.MANAGE_USERS,
         Permission.MANAGE_ROLES,
+        Permission.MANAGE_SETTINGS,
+        Permission.VIEW_AUDIT,
+        Permission.MANAGE_SYSTEM,
+        Permission.MANAGE_BACKUP,
     }),
     RoleName.OWNER.value: frozenset({
         Permission.VIEW_SOURCES,

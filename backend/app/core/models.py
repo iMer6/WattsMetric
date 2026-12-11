@@ -8,3 +8,4 @@ import app.sources.models  # noqa: F401
 import app.iot.models  # noqa: F401
 import app.telemetry.models  # noqa: F401
 import app.maintenance.models  # noqa: F401
+import app.admin.models  # noqa: F401
