@@ -96,7 +96,7 @@ def permissions_for(role_name: RoleName | str) -> dict[str, bool]:
             "maintenance_read": False,
             "maintenance_write": False,
             "alert_rules_manage": False,
-            "llm_analyze": False,
+            "llm_analyse": False,
             "test_profiles_manage": False,
         }
 
