@@ -313,7 +313,7 @@ async def _ensure_not_sole_owner_of_active_sources(
             and_(
                 UserSourceAccess.user_id == user_id,
                 UserSourceAccess.role_id == owner_role_id,
-                Source.source_status == SOURCE_STATUS_ACTIVE,
+                Source.is_active.is_(True),
             )
         )
         .with_for_update(of=UserSourceAccess)

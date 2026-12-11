@@ -24,7 +24,7 @@ from app.sources.exceptions import (
 )
 from app.sources.models import Source
 
-from app.users.crud import user_has_system_role
+from app.users.crud import user_has_system_role, validate_user_for_assignment
 from app.users.models import Role, User, UserSourceAccess
 
 SYSTEM_ROLE_NAMES: frozenset[str] = frozenset({
@@ -170,6 +170,8 @@ async def create_source(
     owner_role_id: int | None = None
     has_owner: bool = owner_user_id is not None
     if has_owner:
+        await validate_user_for_assignment(db, user_id=owner_user_id)
+        
         owner_role_stmt = (
             select(Role.role_id)
             .where(Role.role_name == RoleName.OWNER.value)
