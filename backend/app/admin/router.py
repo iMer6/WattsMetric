@@ -173,17 +173,7 @@ async def list_audit_logs(
     _: AuditViewerUser,
     filters: Annotated[AuditLogFilterParams, Query()],
 ) -> PaginatedResponse[AuditLogOut]:
-    logs, total = await crud.get_audit_logs(
-        db,
-        skip=filters.skip,
-        limit=filters.limit,
-        actor_id=filters.actor_id,
-        action=filters.action,
-        entity_type=filters.entity_type,
-        entity_id=filters.entity_id,
-        date_from=filters.date_from,
-        date_to=filters.date_to,
-    )
+    logs, total = await crud.get_audit_logs(db, filters=filters)
     response.headers["X-Total-Count"] = str(total)
     return PaginatedResponse[AuditLogOut](
         items=[AuditLogOut.model_validate(item) for item in logs],

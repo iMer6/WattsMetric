@@ -59,13 +59,13 @@ class AuditLogOut(ORMBaseModel):
 
 
 class AuditLogFilterParams(StrictRequestModel):
-    skip: int = Field(default=0, ge=0),
-    limit: int = Field(default=50, ge=1, le=200),
-    actor_id: UUID | None = None,
-    action: str | None = Field(default=None, min_length=1, max_length=64),
-    entity_type: str | None = Field(default=None, min_length=1, max_length=64),
-    entity_id: str | None = Field(default=None, min_length=1, max_length=128),
-    date_from: UtcDatetime | None = None,
+    skip: int = Field(default=0, ge=0)
+    limit: int = Field(default=50, ge=1, le=200)
+    actor_id: UUID | None = None
+    action: str | None = Field(default=None, min_length=1, max_length=64)
+    entity_type: str | None = Field(default=None, min_length=1, max_length=64)
+    entity_id: str | None = Field(default=None, min_length=1, max_length=128)
+    date_from: UtcDatetime | None = None
     date_to: UtcDatetime | None = None
     
     @model_validator(mode="after")

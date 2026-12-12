@@ -88,6 +88,25 @@ def get_user_permissions(user: User) -> set[Permission]:
     return permissions
 
 
+def ensure_user_permissions(
+    user: User,
+    required_permissions: tuple[Permission, ...],
+) -> None:
+    user_perms: set[Permission] = get_user_permissions(user)
+    missing_perms: list[str] = [
+        perm.value
+        for perm in required_permissions
+        if perm not in user_perms
+    ]
+    is_missing_permissions: bool = bool(missing_perms)
+
+    if is_missing_permissions:
+        missing_str: str = ", ".join(missing_perms)
+        raise InsufficientRolePermissionError(
+            f"Missing required permissions: {missing_str}"
+        )
+
+
 def user_has_system_role(user: User) -> bool:
     return any(
         role.role_name in {
@@ -96,6 +115,18 @@ def user_has_system_role(user: User) -> bool:
         }
         for role in user.roles
     )
+
+
+def user_has_any_role(
+    user: User,
+    allowed_roles: frozenset[RoleName]
+) -> bool:
+    allowed_values: set[str] = {role.value for role in allowed_roles}
+    has_any_role: bool = any(
+        role.role_name in allowed_values
+        for role in user.roles
+    )
+    return has_any_role
 
 
 async def get_current_active_user(

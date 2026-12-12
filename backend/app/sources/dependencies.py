@@ -20,40 +20,11 @@ from app.users.dependencies import (
     DbSession,
     get_user_permissions,
     user_has_system_role,
+    user_has_any_role,
+    ensure_user_permissions,
 )
 from app.users.exceptions import InsufficientRolePermissionError
 from app.users.models import User
-
-# TODO: перенести у users\dependencies.py
-def user_has_any_role(
-    user: User,
-    allowed_roles: frozenset[RoleName]
-) -> bool:
-    allowed_values: set[str] = {role.value for role in allowed_roles}
-    has_any_role: bool = any(
-        role.role_name in allowed_values
-        for role in user.roles
-    )
-    return has_any_role
-
-
-def _ensure_user_permissions(
-    user: User,
-    required_permissions: tuple[Permission, ...],
-) -> None:
-    user_perms: set[Permission] = get_user_permissions(user)
-    missing_perms: list[str] = [
-        perm.value
-        for perm in required_permissions
-        if perm not in user_perms
-    ]
-    is_missing_permissions: bool = bool(missing_perms)
-
-    if is_missing_permissions:
-        missing_str: str = ", ".join(missing_perms)
-        raise InsufficientRolePermissionError(
-            f"Missing required permissions: {missing_str}"
-        )
 
 
 async def require_source_creator(current_user: CurrentUser) -> User:
@@ -101,7 +72,7 @@ def require_source_access(
             UUID, Path(description="Target energy source UUID.")
         ],
     ) -> Source:
-        _ensure_user_permissions(current_user, required_permissions)
+        ensure_user_permissions(current_user, required_permissions)
 
         return await crud.get_source_by_id(
             db,

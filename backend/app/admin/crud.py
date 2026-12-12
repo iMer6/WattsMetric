@@ -38,7 +38,7 @@ from app.admin.exceptions import (
     SettingNotFoundError,
 )
 from app.admin.models import AppSetting, AuditLog
-from app.admin.schemas import BackupPayload
+from app.admin.schemas import AuditLogFilterParams, BackupPayload
 
 from app.iot.models import IoTDevice
 from app.iot.exceptions import IoTDeviceNotFoundError
@@ -396,49 +396,58 @@ async def reset_setting(
 
 # Audit Log Queries
 
-# TODO: schema AuditLogFilterParams
 async def get_audit_logs(
     db: AsyncSession,
     *,
-    skip: int = 0,
-    limit: int = 50,
-    actor_id: UUID | None = None,
-    action: str | None = None,
-    entity_type: str | None = None,
-    entity_id: str | None = None,
-    date_from: datetime | None = None,
-    date_to: datetime | None = None,
+    filters: AuditLogFilterParams | None = None,
 ) -> tuple[list[AuditLog], int]:
-    filters: list[Any] = []
+    filter_params: AuditLogFilterParams = filters or AuditLogFilterParams()
+    conditions: list[Any] = []
 
-    has_actor_filter: bool = actor_id is not None
+    has_actor_filter: bool = filter_params.actor_id is not None
     if has_actor_filter:
-        filters.append(AuditLog.actor_id == actor_id)
+        conditions.append(
+            AuditLog.actor_id == filter_params.actor_id
+        )
 
-    has_action_filter: bool = bool(action and action.strip())
+    has_action_filter: bool = bool(
+        filter_params.action and filter_params.action.strip()
+    )
     if has_action_filter:
-        filters.append(AuditLog.action == action.strip().upper())
+        conditions.append(
+            AuditLog.action == filter_params.action.strip().upper()
+        )
 
-    has_entity_type_filter: bool = bool(entity_type and entity_type.strip())
+    has_entity_type_filter: bool = bool(
+        filter_params.entity_type and filter_params.entity_type.strip()
+    )
     if has_entity_type_filter:
-        filters.append(AuditLog.entity_type == entity_type.strip())
+        conditions.append(
+            AuditLog.entity_type == filter_params.entity_type.strip()
+        )
 
-    has_entity_id_filter: bool = bool(entity_id and entity_id.strip())
+    has_entity_id_filter: bool = bool(
+        filter_params.entity_id and filter_params.entity_id.strip()
+    )
     if has_entity_id_filter:
-        escaped: str = f"%{escape_like(entity_id.strip())}%"
-        filters.append(AuditLog.entity_id.ilike(escaped, escape="\\"))
+        escaped: str = f"%{escape_like(filter_params.entity_id.strip())}%"
+        conditions.append(AuditLog.entity_id.ilike(escaped, escape="\\"))
 
-    has_date_from_filter: bool = date_from is not None
+    has_date_from_filter: bool = filter_params.date_from is not None
     if has_date_from_filter:
-        filters.append(AuditLog.created_at >= date_from.astimezone(timezone.utc))
+        conditions.append(
+            AuditLog.created_at >= filter_params.date_from.astimezone(timezone.utc)
+        )
 
-    has_date_to_filter: bool = date_to is not None
+    has_date_to_filter: bool = filter_params.date_to is not None
     if has_date_to_filter:
-        filters.append(AuditLog.created_at <= date_to.astimezone(timezone.utc))
+        conditions.append(
+            AuditLog.created_at <= filter_params.date_to.astimezone(timezone.utc)
+        )
 
     count_stmt = (
         select(func.count(AuditLog.audit_id))
-        .where(*filters)
+        .where(*conditions)
     )
     total: int = int((await db.scalar(count_stmt)) or 0)
 
@@ -448,13 +457,13 @@ async def get_audit_logs(
 
     stmt = (
         select(AuditLog)
-        .where(*filters)
+        .where(*conditions)
         .order_by(
             AuditLog.created_at.desc(),
             AuditLog.audit_id.asc(),
         )
-        .offset(skip)
-        .limit(limit)
+        .offset(filter_params.skip)
+        .limit(filter_params.limit)
     )
     items: list[AuditLog] = list((await db.scalars(stmt)).all())
     return items, total
