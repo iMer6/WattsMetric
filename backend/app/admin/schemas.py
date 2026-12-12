@@ -1,21 +1,24 @@
-from __future__ import annotations
-
-from typing import Any, Literal
+from datetime import timedelta
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
     BaseModel,
     Field,
+    IPvAnyAddress,
     StrictBool,
     StrictFloat,
     StrictInt,
     model_validator,
 )
 
-from app.core.schemas import ORMBaseModel, UtcDatetime
+from app.core.schemas import ORMBaseModel, StrictRequestModel, UtcDatetime
+
 
 type SettingValue = StrictInt | StrictFloat | StrictBool
 type SettingValueType = Literal["int", "float", "bool"]
+
+MAX_RECOMPUTE_PERIOD: timedelta = timedelta(days=366)
 
 
 # System Settings
@@ -34,7 +37,7 @@ class SettingOut(BaseModel):
     updated_at: UtcDatetime | None = None
 
 
-class SettingUpdateRequest(BaseModel):
+class SettingUpdateRequest(StrictRequestModel):
     value: SettingValue = Field(
         ...,
         description="New configuration parameter value within allowed bounds.",
@@ -51,8 +54,30 @@ class AuditLogOut(ORMBaseModel):
     entity_type: str
     entity_id: str | None = None
     details: dict[str, Any] | None = None
-    ip_address: str | None = None
+    ip_address: IPvAnyAddress = None
     created_at: UtcDatetime
+
+
+class AuditLogFilterParams(StrictRequestModel):
+    skip: int = Field(default=0, ge=0),
+    limit: int = Field(default=50, ge=1, le=200),
+    actor_id: UUID | None = None,
+    action: str | None = Field(default=None, min_length=1, max_length=64),
+    entity_type: str | None = Field(default=None, min_length=1, max_length=64),
+    entity_id: str | None = Field(default=None, min_length=1, max_length=128),
+    date_from: UtcDatetime | None = None,
+    date_to: UtcDatetime | None = None
+    
+    @model_validator(mode="after")
+    def validate_dates(self) -> Self:
+        is_valid_range: bool = (
+            self.date_from is None
+            or self.date_to is None
+            or self.date_from <= self.date_to
+        )
+        if not is_valid_range:
+            raise ValueError("date_from must be less than or equal to date_to.")
+        return self
 
 
 # System Diagnostics
@@ -111,15 +136,13 @@ class BackupPayload(BaseModel):
     alembic_revision: str | None = None
     exported_at: UtcDatetime
     exported_by: UUID
-    tables: dict[str, list[dict[str, Any]]]
+    tables: dict[str, list[dict[str, Any]]] = Field(..., min_length=1)
 
 
-class BackupRestoreRequest(BaseModel):
+class BackupRestoreRequest(StrictRequestModel):
     confirm: bool = Field(
-        default=False,
-        description=(
-            "Must be explicitly set to true to overwrite database tables."
-        ),
+        ...,
+        description="Must be explicitly set to true to overwrite database tables.",
     )
     backup: BackupPayload = Field(
         ...,
@@ -136,7 +159,7 @@ class BackupRestoreResponse(BaseModel):
 # Telemetry Maintenance
 
 
-class TelemetryRecomputeRequest(BaseModel):
+class TelemetryRecomputeRequest(StrictRequestModel):
     date_from: UtcDatetime = Field(
         ...,
         description="Inclusive start of UTC period for aggregate recomputation.",
@@ -147,29 +170,23 @@ class TelemetryRecomputeRequest(BaseModel):
     )
     source_id: UUID | None = Field(
         default=None,
-        description=(
-            "Optional filter for a specific energy source "
-            "(combined with iot_id via AND)."
-        ),
+        description="Optional filter for a specific energy source (combined with iot_id via AND).",
     )
     iot_id: UUID | None = Field(
         default=None,
-        description=(
-            "Optional filter for a specific IoT device "
-            "(combined with source_id via AND)."
-        ),
+        description="Optional filter for a specific IoT device (combined with source_id via AND).",
     )
 
     @model_validator(mode="after")
-    def validate_date_range(self) -> TelemetryRecomputeRequest:
+    def validate_date_range(self) -> Self:
         is_valid_range: bool = self.date_from <= self.date_to
         if not is_valid_range:
             raise ValueError("date_from must be less than or equal to date_to.")
         
-        exceeds_max_period: bool = (self.date_to - self.date_from).days > 366
+        exceeds_max_period: bool = (self.date_to - self.date_from) > MAX_RECOMPUTE_PERIOD
         if exceeds_max_period:
             raise ValueError(
-                "Recomputation period cannot exceed 366 days per request."
+                f"Recomputation period cannot exceed {MAX_RECOMPUTE_PERIOD.days} days per request."
             )
         return self
 
@@ -181,13 +198,12 @@ class TelemetryRecomputeResponse(BaseModel):
     buckets_recomputed: int
 
 
-class TelemetryCleanupRequest(BaseModel):
+class TelemetryCleanupRequest(StrictRequestModel):
     retention_days: int = Field(
-        default=90, ge=30, le=3650,
-        description=(
-            "Delete raw measurements older than this number of days "
-            "(min 30, max 3650)."
-        ),
+        default=90,
+        ge=30,
+        le=3650,
+        description="Delete raw measurements older than this number of days (min 30, max 3650).",
     )
 
 
@@ -201,7 +217,7 @@ class TelemetryCleanupResponse(BaseModel):
 # Entity Reactivation
 
 
-class UserReactivateRequest(BaseModel):
+class UserReactivateRequest(StrictRequestModel):
     assign_default_owner_role: bool = Field(
         default=True,
         description=(

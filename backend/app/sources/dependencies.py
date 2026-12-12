@@ -24,7 +24,7 @@ from app.users.dependencies import (
 from app.users.exceptions import InsufficientRolePermissionError
 from app.users.models import User
 
-
+# TODO: перенести у users\dependencies.py
 def user_has_any_role(
     user: User,
     allowed_roles: frozenset[RoleName]

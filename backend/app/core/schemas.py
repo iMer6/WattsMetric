@@ -28,6 +28,13 @@ class TrimmedBaseModel(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
 
+class StrictRequestModel(BaseModel):
+    """
+    Base schema for incoming requests: disallows unknown fields (protection against typos).
+    """
+    model_config = ConfigDict(extra="forbid")
+
+
 class PaginatedResponse[T](BaseModel):
     """
     Standard paginated response wrapper matching `X-Total-Count` header.

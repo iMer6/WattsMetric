@@ -1,6 +1,5 @@
-from __future__ import annotations
-
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, TypeAlias
 
 from fastapi import Depends
 
@@ -13,41 +12,55 @@ from app.users.exceptions import InsufficientRolePermissionError
 from app.users.models import User
 
 
-def require_root_user(current_user: CurrentUser) -> User:
+def require_roles(*roles: RoleName) -> Callable[[CurrentUser], User]:
     """
-    Restricts critical operations (such as full database restore) strictly to ROOT.
+    Restricts endpoint access to users having at least one of the specified roles.
     """
-    is_root: bool = user_has_any_role(current_user, frozenset({RoleName.ROOT}))
-    if not is_root:
-        raise InsufficientRolePermissionError(
-            "Only a user with the ROOT role can perform this operation."
-        )
-    return current_user
+    allowed_roles: frozenset[RoleName] = frozenset(roles)
+    
+    def _dependency(current_user: CurrentUser) -> User:
+        if not user_has_any_role(current_user, allowed_roles):
+            roles_list = ", ".join(role.value for role in roles)
+            raise InsufficientRolePermissionError(
+                f"Only a user with role [{roles_list}] can perform this operation."
+            )
+        
+        return current_user
+    
+    return _dependency
 
 
-type SettingsManagerUser = Annotated[
+require_root_user = require_roles(RoleName.ROOT)
+
+
+SettingsManagerUser: TypeAlias = Annotated[
     User,
     Depends(require_permissions(Permission.MANAGE_SETTINGS)),
 ]
 
-type AuditViewerUser = Annotated[
+AuditViewerUser: TypeAlias = Annotated[
     User,
     Depends(require_permissions(Permission.VIEW_AUDIT)),
 ]
 
-type SystemManagerUser = Annotated[
+SystemManagerUser: TypeAlias = Annotated[
     User,
     Depends(require_permissions(Permission.MANAGE_SYSTEM)),
 ]
 
-type BackupExporterUser = Annotated[
+BackupExporterUser: TypeAlias = Annotated[
     User,
     Depends(require_permissions(Permission.MANAGE_BACKUP)),
 ]
 
-type RootAdminUser = Annotated[
+RootAdminUser: TypeAlias = Annotated[
     User,
     Depends(require_root_user),
+]
+
+UsersManagerUser: TypeAlias = Annotated[
+    User,
+    Depends(require_permissions(Permission.MANAGE_USERS))
 ]
 
 __all__ = [
@@ -56,5 +69,6 @@ __all__ = [
     "RootAdminUser",
     "SettingsManagerUser",
     "SystemManagerUser",
+    "UsersManagerUser",
     "require_root_user",
 ]

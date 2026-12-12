@@ -5,20 +5,21 @@ import time
 import uuid
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from itertools import islice
 from pathlib import Path
-from typing import Any, Iterator, TypeVar, cast
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
-from sqlalchemy import and_, delete, func, select, text, Table, Column
+from sqlalchemy import Column, Table, and_, delete, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.engine import CursorResult
 
 from app.core.config import settings
 from app.core.db import Base, engine
@@ -42,6 +43,7 @@ from app.admin.schemas import BackupPayload
 from app.iot.models import IoTDevice
 from app.iot.exceptions import IoTDeviceNotFoundError
 
+from app.maintenance.exceptions import MaintenanceSessionNotFoundError
 from app.maintenance.models import MaintenancePhoto, MaintenanceSession
 
 from app.sources.models import Source
@@ -50,11 +52,14 @@ from app.sources.exceptions import SourceNotFoundError
 from app.telemetry.exceptions import InvalidTimeRangeError
 from app.telemetry.models import Measurement, TimeAggregate
 
+from app.users.crud import get_user_by_id
+from app.users.exceptions import UserNotFoundError
 from app.users.models import Role, User, UserRole
 
 BACKUP_FORMAT: str = "WattsMetricBackup"
 BACKUP_VERSION: str = "1.0"
 MIN_RETENTION_DAYS: int = 30
+MAX_RETENTION_DAYS: int = 3650
 MAX_RECOMPUTE_DAYS: int = 366
 INSERT_BATCH_SIZE: int = 1000
 APP_START_TIME: float = time.time()
@@ -113,7 +118,7 @@ SETTINGS_SPEC: dict[str, SettingSpec] = {
     ),
     "telemetry_retention_days": SettingSpec(
         value_type=int,
-        default=90, min_val=30, max_val=3650,
+        default=90, min_val=MIN_RETENTION_DAYS, max_val=MAX_RETENTION_DAYS,
         description=(
             "Minimum retention period (days) for raw measurements before purging."
         ),
@@ -184,22 +189,23 @@ def record_audit_log(
 # Settings Administration
 
 
-def validate_setting_value(
-    key: str, raw_value: Any
-) -> int | float | bool:
-    is_registered_setting: bool = key in SETTINGS_SPEC
+def _normalise_setting_key(key: str) -> str:
+    normalised: str = key.strip().lower()
+    is_registered_setting: bool = normalised in SETTINGS_SPEC
     if not is_registered_setting:
         raise SettingNotFoundError(f"Setting '{key}' is not registered.")
+    return normalised
 
-    spec: SettingSpec = SETTINGS_SPEC[key]
+
+def validate_setting_value(key: str, raw_value: Any) -> int | float | bool:
+    normalised_key: str = _normalise_setting_key(key)
+    spec: SettingSpec = SETTINGS_SPEC[normalised_key]
 
     expects_bool: bool = spec.value_type is bool
     if expects_bool:
         is_valid_bool: bool = isinstance(raw_value, bool)
         if not is_valid_bool:
-            raise InvalidSettingValueError(
-                f"Setting '{key}' expects a boolean value."
-            )
+            raise InvalidSettingValueError(f"Setting '{normalised_key}' expects a boolean value.")
         return raw_value
 
     is_invalid_number: bool = (
@@ -207,8 +213,9 @@ def validate_setting_value(
         or not isinstance(raw_value, (int, float))
     )
     if is_invalid_number:
-        raise InvalidSettingValueError(f"Setting '{key}' expects a numeric value.")
+        raise InvalidSettingValueError(f"Setting '{normalised_key}' expects a numeric value.")
 
+    typed_value: int | float
     expects_int: bool = spec.value_type is int
     if expects_int:
         is_non_integer_float: bool = (
@@ -216,10 +223,8 @@ def validate_setting_value(
             and not raw_value.is_integer()
         )
         if is_non_integer_float:
-            raise InvalidSettingValueError(
-                f"Setting '{key}' expects an integer value."
-            )
-        typed_value: int | float = int(raw_value)
+            raise InvalidSettingValueError(f"Setting '{normalised_key}' expects an integer value.")
+        typed_value = int(raw_value)
     else:
         typed_value = float(raw_value)
 
@@ -229,7 +234,7 @@ def validate_setting_value(
     )
     if is_below_min:
         raise InvalidSettingValueError(
-            f"Setting '{key}' must be >= {spec.min_val} (got {typed_value})."
+            f"Setting '{normalised_key}' must be >= {spec.min_val} (got {typed_value})."
         )
 
     is_above_max: bool = (
@@ -238,19 +243,25 @@ def validate_setting_value(
     )
     if is_above_max:
         raise InvalidSettingValueError(
-            f"Setting '{key}' must be <= {spec.max_val} (got {typed_value})."
+            f"Setting '{normalised_key}' must be <= {spec.max_val} (got {typed_value})."
         )
 
     return typed_value
 
 
-async def get_effective_setting(db: AsyncSession, key: str) -> Any:
-    is_registered_setting: bool = key in SETTINGS_SPEC
-    if not is_registered_setting:
-        raise SettingNotFoundError(f"Setting '{key}' is not registered.")
-
-    row: AppSetting | None = await db.get(AppSetting, key)
-    return row.value if row is not None else SETTINGS_SPEC[key].default
+async def get_effective_setting(
+    db: AsyncSession,
+    key: str
+) -> dict[str, Any] | list[Any] | str | int | float | bool | None:
+    normalised_key: str = _normalise_setting_key(key)
+    row: AppSetting | None = await db.get(AppSetting, normalised_key)
+    
+    effective_setting:  dict[str, Any] | list[Any] | str | int | float | bool | None = (
+        row.value
+        if row is not None
+        else SETTINGS_SPEC[normalised_key].default
+    )
+    return effective_setting
 
 
 def _serialize_setting(key: str, row: AppSetting | None) -> dict[str, Any]:
@@ -272,9 +283,7 @@ def _serialize_setting(key: str, row: AppSetting | None) -> dict[str, Any]:
 
 async def get_all_settings(db: AsyncSession) -> list[dict[str, Any]]:
     rows_result = await db.scalars(select(AppSetting))
-    rows_by_key: dict[str, AppSetting] = {
-        row.key: row for row in rows_result.all()
-    }
+    rows_by_key: dict[str, AppSetting] = {row.key: row for row in rows_result.all()}
     return [
         _serialize_setting(key, rows_by_key.get(key))
         for key in SETTINGS_SPEC
@@ -289,28 +298,32 @@ async def update_setting(
     raw_value: Any,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    validated_value: int | float | bool = validate_setting_value(key, raw_value)
+    normalised_key: str = _normalise_setting_key(key)
+    validated_value: int | float | bool = validate_setting_value(normalised_key, raw_value)
+    spec: SettingSpec = SETTINGS_SPEC[normalised_key]
     now_utc: datetime = datetime.now(timezone.utc)
 
     stmt = (
         select(AppSetting)
-        .where(AppSetting.key == key)
+        .where(AppSetting.key == normalised_key)
         .with_for_update()
     )
     row: AppSetting | None = await db.scalar(stmt)
-    old_value: Any = row.value if row is not None else SETTINGS_SPEC[key].default
+    old_value: Any = row.value if row is not None else spec.default
 
     is_new_row: bool = row is None
     if is_new_row:
         row = AppSetting(
-            key=key,
+            key=normalised_key,
             value=validated_value,
+            description=spec.description,
             updated_by=actor_id,
             updated_at=now_utc,
         )
         db.add(row)
     else:
         row.value = validated_value
+        row.description = spec.description
         row.updated_by = actor_id
         row.updated_at = now_utc
 
@@ -319,21 +332,20 @@ async def update_setting(
         actor_id=actor_id,
         action="SETTING_UPDATED",
         entity_type="app_setting",
-        entity_id=key,
+        entity_id=normalised_key,
         details={"old": old_value, "new": validated_value},
         ip_address=ip_address,
     )
 
     try:
         await db.commit()
-        await db.refresh(row)
     except SQLAlchemyError as exc:
         await db.rollback()
         raise AdminDatabaseError(
             "Failed to update configuration parameter."
         ) from exc
 
-    return _serialize_setting(key, row)
+    return _serialize_setting(normalised_key, row)
 
 
 async def reset_setting(
@@ -343,17 +355,15 @@ async def reset_setting(
     key: str,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    is_registered_setting: bool = key in SETTINGS_SPEC
-    if not is_registered_setting:
-        raise SettingNotFoundError(f"Setting '{key}' is not registered.")
+    normalised_key: str = _normalise_setting_key(key)
 
     stmt = (
         select(AppSetting)
-        .where(AppSetting.key == key)
+        .where(AppSetting.key == normalised_key)
         .with_for_update()
     )
     row: AppSetting | None = await db.scalar(stmt)
-    default_value: Any = SETTINGS_SPEC[key].default
+    default_value: Any = SETTINGS_SPEC[normalised_key].default
     old_value: Any = row.value if row is not None else default_value
 
     has_custom_override: bool = row is not None
@@ -365,7 +375,7 @@ async def reset_setting(
         actor_id=actor_id,
         action="SETTING_RESET",
         entity_type="app_setting",
-        entity_id=key,
+        entity_id=normalised_key,
         details={
             "old": old_value,
             "new": default_value
@@ -381,12 +391,12 @@ async def reset_setting(
             "Failed to reset configuration parameter."
         ) from exc
 
-    return _serialize_setting(key, None)
+    return _serialize_setting(normalised_key, None)
 
 
 # Audit Log Queries
 
-
+# TODO: schema AuditLogFilterParams
 async def get_audit_logs(
     db: AsyncSession,
     *,
@@ -441,7 +451,7 @@ async def get_audit_logs(
         .where(*filters)
         .order_by(
             AuditLog.created_at.desc(),
-            AuditLog.audit_id.asc()
+            AuditLog.audit_id.asc(),
         )
         .offset(skip)
         .limit(limit)
@@ -455,10 +465,10 @@ async def get_audit_logs(
 
 async def _get_alembic_revision(db: AsyncSession) -> str | None:
     try:
-        rev: str | None = await db.scalar(
+        revision: str | None = await db.scalar(
             text("SELECT version_num FROM alembic_version LIMIT 1")
         )
-        return rev
+        return revision
     except SQLAlchemyError:
         return None
 
@@ -492,7 +502,6 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
 
     pool = engine.pool
     pool_size: int | None = pool.size() if hasattr(pool, "size") else None
-    # noinspection SpellCheckingInspection
     pool_checked_out: int | None = (
         pool.checkedout() if hasattr(pool, "checkedout") else None
     )
@@ -505,13 +514,7 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         Path(settings.UPLOAD_DIR),
     )
 
-    users_total: int = int(
-        (
-            await db.scalar(
-                select(func.count(User.user_id))
-            )
-        ) or 0
-    )
+    users_total: int = int((await db.scalar(select(func.count(User.user_id)))) or 0)
     users_active: int = int(
         (
             await db.scalar(
@@ -521,21 +524,14 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         ) or 0
     )
 
-    sources_total: int = int(
-        (
-            await db.scalar(
-                select(func.count(Source.source_id))
-            )
-        ) or 0
-    )
+    sources_total: int = int((await db.scalar(select(func.count(Source.source_id)))) or 0)
     sources_active: int = int(
         (
             await db.scalar(
                 select(func.count(Source.source_id))
                 .where(Source.is_active.is_(True))
             )
-        )
-        or 0
+        ) or 0
     )
 
     status_rows = (
@@ -549,15 +545,12 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         )
     ).all()
     sources_by_status: dict[str, int] = {
-        status_enum.value: count for status_enum, count in status_rows
+        (status_enum.value if isinstance(status_enum, Enum) else str(status_enum)): count
+        for status_enum, count in status_rows
     }
 
     iot_total: int = int(
-        (
-            await db.scalar(
-                select(func.count(IoTDevice.iot_id))
-            )
-        ) or 0
+        (await db.scalar(select(func.count(IoTDevice.iot_id)))) or 0
     )
     iot_active: int = int(
         (
@@ -584,7 +577,6 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         or 0
     )
 
-    # noinspection SpellCheckingInspection
     maint_active: int = int(
         (
             await db.scalar(
@@ -594,7 +586,6 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         )
         or 0
     )
-    # noinspection SpellCheckingInspection
     maint_unsynced: int = int(
         (
             await db.scalar(
@@ -609,7 +600,6 @@ async def get_system_diagnostics(db: AsyncSession) -> dict[str, Any]:
         )
         or 0
     )
-    # noinspection SpellCheckingInspection
     maint_deleted: int = int(
         (
             await db.scalar(
@@ -692,6 +682,10 @@ def _encode_db_value(value: Any) -> Any:
     if is_datetime:
         return value.isoformat()
 
+    is_date: bool = isinstance(value, date)
+    if is_date:
+        return value.isoformat()
+
     is_decimal: bool = isinstance(value, Decimal)
     if is_decimal:
         return str(value)
@@ -717,7 +711,7 @@ def _decode_db_value(column: Any, raw_value: Any) -> Any:
     is_datetime_str: bool = py_type is datetime and isinstance(raw_value, str)
     if is_datetime_str:
         return datetime.fromisoformat(raw_value)
-    
+
     is_date_str: bool = py_type is date and isinstance(raw_value, str)
     if is_date_str:
         return date.fromisoformat(raw_value)
@@ -728,7 +722,11 @@ def _decode_db_value(column: Any, raw_value: Any) -> Any:
     if is_decimal_input:
         return Decimal(str(raw_value))
 
-    is_enum_str: bool = issubclass(py_type, Enum) and isinstance(raw_value, str)
+    is_enum_str: bool = (
+        isinstance(py_type, type)
+        and issubclass(py_type, Enum)
+        and isinstance(raw_value, str)
+    )
     if is_enum_str:
         return py_type(raw_value)
 
@@ -766,7 +764,12 @@ async def export_backup(
         },
         ip_address=ip_address,
     )
-    await db.commit()
+
+    try:
+        await db.commit()
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        raise AdminDatabaseError("Failed to record backup export audit log.") from exc
 
     return {
         "format": BACKUP_FORMAT,
@@ -804,20 +807,17 @@ async def restore_backup(
         raise BackupFormatError("Unsupported backup format or version.")
 
     tables_payload = payload.get("tables")
-    has_valid_tables_dict: bool = isinstance(tables_payload, dict)
+    has_valid_tables_dict: bool = isinstance(tables_payload, dict) and bool(tables_payload)
     if not has_valid_tables_dict:
-        raise BackupFormatError(
-            "Backup payload is missing the 'tables' dictionary."
-        )
+        raise BackupFormatError("Backup payload is missing a valid 'tables' dictionary.")
 
     sorted_tables: list[Table] = list(Base.metadata.sorted_tables)
     known_table_names: set[str] = {t.name for t in sorted_tables}
-    unknown_tables = set(tables_payload.keys()) - known_table_names
+    unknown_tables: set[str] = set(tables_payload.keys()) - known_table_names
     has_unknown_tables: bool = bool(unknown_tables)
     if has_unknown_tables:
         raise BackupFormatError(
-            f"Backup contains unknown tables: "
-            f"{', '.join(sorted(unknown_tables))}."
+            f"Backup contains unknown tables: {', '.join(sorted(unknown_tables))}."
         )
 
     current_rev: str | None = await _get_alembic_revision(db)
@@ -863,7 +863,7 @@ async def restore_backup(
 
             restored_counts[table.name] = len(decoded_rows)
 
-        # Synchronize SERIAL / BIG SERIAL sequences after explicit ID inserts
+        # Synchronize SERIAL / BIGSERIAL sequences after explicit ID inserts
         for table in sorted_tables:
             pk_cols = list(cast(Iterable[Column[Any]], table.primary_key.columns))
             has_single_autoincrement_pk: bool = (
@@ -941,7 +941,9 @@ async def recompute_time_aggregates(
             "'date_from' must be earlier than or equal to 'date_to'."
         )
 
-    exceeds_max_recompute_window: bool = (utc_to - utc_from).days > MAX_RECOMPUTE_DAYS
+    exceeds_max_recompute_window: bool = (
+        (utc_to - utc_from) > timedelta(days=MAX_RECOMPUTE_DAYS)
+    )
     if exceeds_max_recompute_window:
         raise InvalidTimeRangeError(
             f"Recomputation period cannot exceed {MAX_RECOMPUTE_DAYS} days."
@@ -953,13 +955,13 @@ async def recompute_time_aggregates(
             select(Source.source_id)
             .where(Source.source_id == source_id)
         )
-        if source_exists is None:
+        source_not_found: bool = source_exists is None
+        if source_not_found:
             raise SourceNotFoundError(f"Source {source_id} not found.")
     
     has_iot_filter: bool = iot_id is not None
     if has_iot_filter:
-        iot_lookup_filters: list[Any] = [IoTDevice.source_id == source_id]
-        
+        iot_lookup_filters: list[Any] = [IoTDevice.iot_id == iot_id]
         if has_source_filter:
             iot_lookup_filters.append(IoTDevice.source_id == source_id)
         
@@ -967,13 +969,13 @@ async def recompute_time_aggregates(
             select(IoTDevice.iot_id)
             .where(*iot_lookup_filters)
         )
-        if iot_exists is None:
+        iot_not_found: bool = iot_exists is None
+        if iot_not_found:
             raise IoTDeviceNotFoundError(f"IoT device {iot_id} not found.")
 
     bucket_start: datetime = utc_from.replace(minute=0, second=0, microsecond=0)
     bucket_end: datetime = (
-        utc_to.replace(minute=0, second=0, microsecond=0)
-        + timedelta(hours=1)
+        utc_to.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
     )
 
     gap_multiplier: float = float(
@@ -1013,7 +1015,9 @@ async def recompute_time_aggregates(
             )
             sampling_sec: float = (
                 float(sampling_raw)
-                if isinstance(sampling_raw, (int, float)) and sampling_raw > 0
+                if isinstance(sampling_raw, (int, float))
+                and not isinstance(sampling_raw, bool)
+                and sampling_raw > 0
                 else 60.0
             )
             max_gap_sec: float = sampling_sec * gap_multiplier
@@ -1152,25 +1156,29 @@ async def cleanup_old_telemetry(
     db: AsyncSession,
     *,
     actor_id: UUID,
-    retention_days: int,
+    retention_days: int = 90,
     ip_address: str | None = None,
 ) -> dict[str, Any]:
-    is_below_min_retention: bool = retention_days < MIN_RETENTION_DAYS
-    if is_below_min_retention:
+    is_invalid_retention: bool = not (
+        MIN_RETENTION_DAYS <= retention_days <= MAX_RETENTION_DAYS
+    )
+    if is_invalid_retention:
         raise InvalidRetentionPeriodError(
-            f"Retention period must be at least {MIN_RETENTION_DAYS} days."
+            f"Retention period must be between {MIN_RETENTION_DAYS} and {MAX_RETENTION_DAYS} days."
         )
 
     now_utc: datetime = datetime.now(timezone.utc)
     cutoff_utc: datetime = now_utc - timedelta(days=retention_days)
 
     try:
-        del_meas_result = await db.execute(
-            delete(Measurement)
-            .where(Measurement.measured_at < cutoff_utc)
-            .returning(Measurement.iot_id)
+        del_meas_result = cast(
+            CursorResult[Any],
+            await db.execute(
+                delete(Measurement)
+                .where(Measurement.measured_at < cutoff_utc)
+            ),
         )
-        deleted_measurements: int = len(del_meas_result.scalars().all())
+        deleted_measurements: int = del_meas_result.rowcount or 0
 
         expired_photos_stmt = select(MaintenancePhoto).where(
             and_(
@@ -1234,9 +1242,6 @@ async def reactivate_user(
     assign_default_owner_role: bool = True,
     ip_address: str | None = None,
 ) -> User:
-    from app.users.crud import get_user_by_id
-    from app.users.exceptions import UserNotFoundError
-
     stmt = (
         select(User)
         .where(User.user_id == target_user_id)
@@ -1292,8 +1297,6 @@ async def reactivate_source(
     source_id: UUID,
     ip_address: str | None = None,
 ) -> Source:
-    from app.sources.exceptions import SourceNotFoundError
-
     stmt = (
         select(Source)
         .where(Source.source_id == source_id)
@@ -1326,7 +1329,6 @@ async def reactivate_source(
 
     try:
         await db.commit()
-        await db.refresh(source)
     except SQLAlchemyError as exc:
         await db.rollback()
         raise AdminDatabaseError("Failed to reactivate energy source.") from exc
@@ -1341,8 +1343,6 @@ async def soft_delete_maintenance_session(
     session_id: UUID,
     ip_address: str | None = None,
 ) -> None:
-    from app.maintenance.exceptions import MaintenanceSessionNotFoundError
-
     now_utc: datetime = datetime.now(timezone.utc)
     stmt = (
         select(MaintenanceSession)
@@ -1395,8 +1395,6 @@ async def restore_maintenance_session(
     session_id: UUID,
     ip_address: str | None = None,
 ) -> MaintenanceSession:
-    from app.maintenance.exceptions import MaintenanceSessionNotFoundError
-
     stmt = (
         select(MaintenanceSession)
         .where(MaintenanceSession.session_id == session_id)
@@ -1441,7 +1439,6 @@ async def restore_maintenance_session(
 
     try:
         await db.commit()
-        await db.refresh(session)
     except SQLAlchemyError as exc:
         await db.rollback()
         raise AdminDatabaseError("Failed to restore maintenance session.") from exc

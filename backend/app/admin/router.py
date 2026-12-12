@@ -7,7 +7,6 @@ from uuid import UUID
 from fastapi import (
     APIRouter,
     Body,
-    Depends,
     Path,
     Query,
     Request,
@@ -15,8 +14,7 @@ from fastapi import (
     status
 )
 
-from app.core.enums import Permission
-from app.core.schemas import PaginatedResponse, UtcDatetime
+from app.core.schemas import PaginatedResponse
 
 from app.admin import crud
 from app.admin.dependencies import (
@@ -25,8 +23,10 @@ from app.admin.dependencies import (
     RootAdminUser,
     SettingsManagerUser,
     SystemManagerUser,
+    UsersManagerUser,
 )
 from app.admin.schemas import (
+    AuditLogFilterParams,
     AuditLogOut,
     BackupPayload,
     BackupRestoreResponse,
@@ -40,30 +40,62 @@ from app.admin.schemas import (
     TelemetryRecomputeResponse,
     UserReactivateRequest,
 )
+from app.maintenance.models import MaintenanceSession
 
 from app.maintenance.schemas import MaintenanceSessionOut
+from app.sources.models import Source
 
 from app.sources.schemas import SourceDetailOut
 
-from app.users.dependencies import DbSession, require_permissions
+from app.users.dependencies import DbSession
 from app.users.models import User
 from app.users.schemas import UserOut
 
 router: APIRouter = APIRouter(tags=["Administration"])
 
 
+SettingKeyPath = Annotated[
+    str,
+    Path(
+        min_length=1, max_length=100,
+        pattern=r"^[a-zA-Z0-9._-]+$",
+        description="Unique configuration parameter key.",
+    ),
+]
+
+
 def _client_ip(request: Request) -> str | None:
+    """
+    Extracts and validates the client's IP address from an incoming HTTP request.
+    
+    Checks the `X-Forwarded-For` header first (taking the leftmost IP address,
+    which represents the original client behind proxies/load balancers).
+    
+    If the header is absent or empty, falls back to `request.client.host`.
+    
+    The extracted address is then normalised and validated using the `ipaddress` module.
+    
+    Args:
+        request: The incoming HTTP request.
+    
+    Returns:
+        The normalised IPv4 or IPv6 address as a string if valid,
+        or `None` if the ip address cannot be determined or fails validation.
+    """
     forwarded_for: str | None = request.headers.get("X-Forwarded-For")
-    candidate: str | None = (
-        forwarded_for.split(";")[0].strip()
-        if forwarded_for
-        else (request.client.host if request.client else None)
-    )
-    if not candidate:
+    
+    ip: str | None
+    
+    if forwarded_for:
+        ip = forwarded_for.split(",")[0].strip()
+    else:
+        ip = request.client.host if request.client else None
+    
+    if not ip:
         return None
     
     try:
-        return str(ipaddress.ip_address(candidate))
+        return str(ipaddress.ip_address(ip))
     except ValueError:
         return None
 
@@ -80,11 +112,12 @@ async def list_system_settings(
     db: DbSession,
     _: SettingsManagerUser,
 ) -> list[SettingOut]:
-    items = await crud.get_all_settings(db)
-    return [SettingOut(**item) for item in items]
+    items: list[dict[str, Any]] = await crud.get_all_settings(db)
+    settings: list[SettingOut] = [SettingOut(**item) for item in items]
+    return settings
 
 
-@router.put(
+@router.patch(
     "/settings/{key}",
     response_model=SettingOut,
     summary="Update a system configuration parameter with bounds validation",
@@ -93,10 +126,10 @@ async def update_system_setting(
     request: Request,
     db: DbSession,
     actor: SettingsManagerUser,
-    key: Annotated[str, Path(max_length=100)],
+    key: SettingKeyPath,
     payload: SettingUpdateRequest,
 ) -> SettingOut:
-    updated = await crud.update_setting(
+    updated: dict[str, Any] = await crud.update_setting(
         db,
         actor_id=actor.user_id,
         key=key,
@@ -115,9 +148,9 @@ async def reset_system_setting(
     request: Request,
     db: DbSession,
     actor: SettingsManagerUser,
-    key: Annotated[str, Path(max_length=100)],
+    key: SettingKeyPath,
 ) -> SettingOut:
-    reset = await crud.reset_setting(
+    reset: dict[str, Any] = await crud.reset_setting(
         db,
         actor_id=actor.user_id,
         key=key,
@@ -138,32 +171,25 @@ async def list_audit_logs(
     response: Response,
     db: DbSession,
     _: AuditViewerUser,
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=50, ge=1, le=200),
-    actor_id: UUID | None = Query(default=None),
-    action: str | None = Query(default=None, max_length=64),
-    entity_type: str | None = Query(default=None, max_length=64),
-    entity_id: str | None = Query(default=None, max_length=128),
-    date_from: UtcDatetime | None = Query(default=None),
-    date_to: UtcDatetime | None = Query(default=None),
+    filters: Annotated[AuditLogFilterParams, Query()],
 ) -> PaginatedResponse[AuditLogOut]:
     logs, total = await crud.get_audit_logs(
         db,
-        skip=skip,
-        limit=limit,
-        actor_id=actor_id,
-        action=action,
-        entity_type=entity_type,
-        entity_id=entity_id,
-        date_from=date_from,
-        date_to=date_to,
+        skip=filters.skip,
+        limit=filters.limit,
+        actor_id=filters.actor_id,
+        action=filters.action,
+        entity_type=filters.entity_type,
+        entity_id=filters.entity_id,
+        date_from=filters.date_from,
+        date_to=filters.date_to,
     )
     response.headers["X-Total-Count"] = str(total)
     return PaginatedResponse[AuditLogOut](
         items=[AuditLogOut.model_validate(item) for item in logs],
         total=total,
-        skip=skip,
-        limit=limit,
+        skip=filters.skip,
+        limit=filters.limit,
     )
 
 
@@ -179,7 +205,7 @@ async def get_system_status(
     db: DbSession,
     _: SystemManagerUser,
 ) -> SystemStatusOut:
-    diagnostics = await crud.get_system_diagnostics(db)
+    diagnostics: dict[str, Any] = await crud.get_system_diagnostics(db)
     return SystemStatusOut(**diagnostics)
 
 
@@ -197,7 +223,7 @@ async def create_database_backup(
     db: DbSession,
     actor: BackupExporterUser,
 ) -> BackupPayload:
-    backup = await crud.export_backup(
+    backup: dict[str, Any] = await crud.export_backup(
         db,
         actor_id=actor.user_id,
         ip_address=_client_ip(request),
@@ -217,7 +243,7 @@ async def restore_database_backup(
     actor: RootAdminUser,
     payload: BackupRestoreRequest,
 ) -> BackupRestoreResponse:
-    result = await crud.restore_backup(
+    result: dict[str, Any] = await crud.restore_backup(
         db,
         actor_id=actor.user_id,
         confirm=payload.confirm,
@@ -284,11 +310,11 @@ async def cleanup_telemetry(
 async def reactivate_user_account(
     request: Request,
     db: DbSession,
-    actor: Annotated[User, Depends(require_permissions(Permission.MANAGE_USERS))],
+    actor: UsersManagerUser,
     user_id: UUID,
     payload: Annotated[UserReactivateRequest | None, Body()] = None,
 ) -> User:
-    effective_payload = payload or UserReactivateRequest()
+    effective_payload: UserReactivateRequest = payload or UserReactivateRequest()
     return await crud.reactivate_user(
         db,
         actor_id=actor.user_id,
@@ -309,7 +335,7 @@ async def reactivate_energy_source(
     actor: SystemManagerUser,
     source_id: UUID,
 ) -> SourceDetailOut:
-    source = await crud.reactivate_source(
+    source: Source = await crud.reactivate_source(
         db,
         actor_id=actor.user_id,
         source_id=source_id,
@@ -349,7 +375,7 @@ async def admin_restore_maintenance_session(
     actor: SystemManagerUser,
     session_id: UUID,
 ) -> MaintenanceSessionOut:
-    session = await crud.restore_maintenance_session(
+    session: MaintenanceSession = await crud.restore_maintenance_session(
         db,
         actor_id=actor.user_id,
         session_id=session_id,

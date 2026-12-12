@@ -5,23 +5,26 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     String,
+    Text,
     Uuid,
+    desc,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.core.db import Base
 
 if TYPE_CHECKING:
     from app.users.models import User
 
-type JSONValue = dict[str, Any] | list[Any] | str | int | float | bool
+type JSONValue = dict[str, "JSONValue"] | list["JSONValue"] | str | int | float | bool | None
 
 
 class AppSetting(Base):
@@ -32,14 +35,18 @@ class AppSetting(Base):
         primary_key=True,
     )
     value: Mapped[JSONValue] = mapped_column(
-        JSONB,
+        JSONB(none_as_null=False),  # allows storing JSON null without violating nullable=False
         nullable=False,
+    )
+    description: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
     )
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey(
             "users.user_id",
-            ondelete="SET NULL"
+            ondelete="RESTRICT",
         ),
         nullable=True,
     )
@@ -55,7 +62,22 @@ class AppSetting(Base):
         foreign_keys=[updated_by],
         lazy="raise",
     )
-
+    
+    __table_args__ = (
+        CheckConstraint(
+            "length(trim(key)) > 0",
+            name="ck_app_settings_key_not_empty",
+        )
+    )
+    
+    @validates("key")
+    def _validate_key(self, _: str, key: str) -> str:
+        normalised: str = key.lower()
+        if not normalised:
+            raise ValueError("Setting key cannot be empty")
+        
+        return normalised
+    
     def __repr__(self) -> str:
         return f"<AppSetting(key={self.key!r})>"
 
@@ -71,7 +93,10 @@ class AuditLog(Base):
     )
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.user_id", ondelete="SET NULL"),
+        ForeignKey(
+            "users.user_id",
+            ondelete="RESTRICT",
+        ),
         nullable=True,
     )
     action: Mapped[str] = mapped_column(
@@ -91,7 +116,7 @@ class AuditLog(Base):
         nullable=True,
     )
     ip_address: Mapped[str | None] = mapped_column(
-        String(45),  # Достатньо для IPv4 та IPv6
+        INET,  # validates IPv4/IPv6 at the PostgreSQL level and saved space
         nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -109,17 +134,19 @@ class AuditLog(Base):
     __table_args__ = (
         Index(
             "idx_audit_logs_created_at",
-            text("created_at DESC"),
+            desc("created_at"),
         ),
         Index(
             "idx_audit_logs_actor_created_at",
             "actor_id",
-            text("created_at DESC"),
+            desc("created_at"),
+            postgresql_where=text("actor_id IS NOT NULL"),
         ),
         Index(
             "idx_audit_logs_entity",
             "entity_type",
             "entity_id",
+            desc("created_at"),
         ),
     )
 
