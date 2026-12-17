@@ -17,9 +17,11 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
+from app.core.enums import RoleName
 
 if TYPE_CHECKING:
     pass
@@ -113,9 +115,15 @@ class Role(Base):
         primary_key=True,
         autoincrement=True,
     )
-    role_name: Mapped[str] = mapped_column(
-        String(100),
-        unique=True,
+    role_name: Mapped[RoleName] = mapped_column(
+        PG_ENUM(
+            RoleName,
+            name="role_name_enum",
+            create_type=True,
+            values_callable=lambda enum_cls: [
+                member.value for member in enum_cls
+            ],
+        ),
         nullable=False,
     )
     description: Mapped[str | None] = mapped_column(

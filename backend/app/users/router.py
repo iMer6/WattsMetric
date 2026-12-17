@@ -203,7 +203,7 @@ async def list_users(
         skip=skip,
         limit=limit,
         search=search,
-        role_name=role_name.value if role_name else None,
+        role_name=role_name if role_name else None,
         is_active=is_active,
     )
     response.headers["X-Total-Count"] = str(total)
@@ -255,7 +255,7 @@ async def admin_create_user(
 
 @router.get(
     "/{user_id}",
-    response_model=UserDetailOut,
+    response_model=UserOut | UserDetailOut,
     summary="Get user by ID",
 )
 async def get_user_by_id(
@@ -263,7 +263,7 @@ async def get_user_by_id(
     current_user: CurrentUser,
     user_id: UUID,
     include_accesses: bool = Query(default=False),
-) -> User:
+) -> UserOut | UserDetailOut:
     is_self: bool = current_user.user_id == user_id
     can_view_others: bool = (
         Permission.VIEW_USERS in get_user_permissions(current_user)
@@ -273,12 +273,16 @@ async def get_user_by_id(
         raise InsufficientRolePermissionError(
             "You do not have permission to view other users."
         )
-
-    return await crud.get_user_by_id(
+    
+    user: User = await crud.get_user_by_id(
         db,
         user_id,
         include_accesses=include_accesses,
     )
+    
+    if include_accesses:
+        return UserDetailOut.model_validate(user)
+    return UserOut.model_validate(user)
 
 
 @router.patch(

@@ -425,7 +425,7 @@ async def get_users(
     skip: int = 0,
     limit: int = 50,
     search: str | None = None,
-    role_name: str | None = None,
+    role_name: RoleName | None = None,
     is_active: bool | None = None
 ) -> tuple[list[User], int]:
     """

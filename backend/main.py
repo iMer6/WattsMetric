@@ -82,7 +82,7 @@ app.include_router(
 app.include_router(
     sources_router,
     prefix="/api/v1/sources",
-    tags=["Sources"],
+    tags=["Energy Sources"],
     responses=COMMON_RESPONSES,
 )
 app.include_router(

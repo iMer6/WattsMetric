@@ -51,4 +51,3 @@ class SourceStatus(str, Enum):
     ACTIVE = "active"
     INACTIVE = "inactive"
     MAINTENANCE = "maintenance"
-    OFFLINE = "offline"
