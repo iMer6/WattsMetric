@@ -67,7 +67,7 @@ class AppSetting(Base):
         CheckConstraint(
             "length(trim(key)) > 0",
             name="ck_app_settings_key_not_empty",
-        )
+        ),
     )
     
     @validates("key")
