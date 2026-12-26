@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "author": "Мерщанський І. С., ПЗПІ-24-6",
+  "editor": "wokwi",
+  "parts": [
+    { 
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp32",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "temp",
+      "top": -90,
+      "left": 230,
+      "attrs": {}
+    },
+    { 
+      "type": "wokwi-led",
+      "id": "led",
+      "top": 40,
+      "left": 240,
+      "attrs": { "color": "green" }
+      },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_gap",
+      "top": 121.4,
+      "left": 230.4,
+      "attrs": { "color": "red", "label": "SIM_GAP" }
+    }
+  ],
+  "connections": [
+    [ "temp:GND", "esp32:GND.1", "black", [] ],
+    [ "temp:VCC", "esp32:3V3", "red", [] ],
+    [ "temp:DQ", "esp32:4", "green", [] ],
+    [ "led:A", "esp32:2", "green", [] ],
+    [ "led:C", "esp32:GND.1", "black", [] ],
+    [ "btn_gap:1.l", "esp32:15", "blue", [] ],
+    [ "btn_gap:2.l", "esp32:GND.1", "black", [] ]
+  ],
+  "dependencies": {}
+}

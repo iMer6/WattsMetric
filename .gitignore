@@ -1,3 +1,5 @@
+# Backend
+
 **/__pycache__/
 
 backend/.venv
@@ -15,3 +17,15 @@ backend/.env
 htmlcov/
 
 test_uploads
+
+# IoT
+.pio/
+host_test/.idea/
+host_test/cmake-build-*/
+host_test/test_logic
+
+**/secrets.h
+
+*.bin
+*.exe
+*.elf
