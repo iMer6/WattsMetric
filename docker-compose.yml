@@ -1,0 +1,81 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-wattsmetric}
+      POSTGRES_USER: ${DB_USER:-wattsmetric}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-wattsmetric}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    healthcheck:
+      # noinspection SpellCheckingInspection
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    restart: unless-stopped
+    build:
+      context: ./backend
+    env_file:
+      - .env
+    develop:
+      watch:
+        - action: sync+restart
+          path: ./backend/app
+          target: /app/app
+        - action: sync+restart
+          path: ./backend/main.py
+          target: /app/main.py
+        - action: rebuild
+          path: ./backend/alembic
+        - action: rebuild
+          path: ./backend/alembic.ini
+        - action: rebuild
+          path: ./backend/requirements.txt
+        - action: rebuild
+          path: ./backend/Dockerfile
+    volumes:
+      - ./media:/app/media
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+
+      DEBUG: ${DEBUG:-false}
+
+      DB_NAME: ${DB_NAME:-wattsmetric}
+      DB_USER: ${DB_USER:-wattsmetric}
+      DB_PASSWORD: ${DB_PASSWORD:-wattsmetric}
+      DB_HOST: db
+      DB_PORT: 5432
+
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # noinspection SpellCheckingInspection
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+
+      SEED_DEFAULT_USERS: ${SEED_DEFAULT_USERS:-true}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      OWNER_EMAIL: ${OWNER_EMAIL}
+      OWNER_PASSWORD: ${OWNER_PASSWORD}
+      ENGINEER_EMAIL: ${ENGINEER_EMAIL}
+      ENGINEER_PASSWORD: ${ENGINEER_PASSWORD}
+      DISPATCHER_EMAIL: ${DISPATCHER_EMAIL}
+      DISPATCHER_PASSWORD: ${DISPATCHER_PASSWORD}
+
+      MAX_PHOTO_SIZE_MB: ${MAX_PHOTO_SIZE_MB:-10}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+
+volumes:
+  postgres_data:
