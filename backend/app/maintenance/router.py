@@ -35,7 +35,6 @@ router: APIRouter = APIRouter()
 
 @router.get(
     "/{source_id}/maintenance-sessions",
-    tags=["Maintenance"],
     response_model=PaginatedResponse[MaintenanceSessionOut],
     summary="List maintenance sessions and inspection photos for an energy source",
     description=(
@@ -75,7 +74,6 @@ async def list_maintenance_sessions(
 
 @router.post(
     "/{source_id}/maintenance-sessions",
-    tags=["Maintenance"],
     response_model=MaintenanceSessionOut,
     status_code=status.HTTP_201_CREATED,
     summary="Create or synchronize an offline field maintenance session",
@@ -112,7 +110,6 @@ async def create_maintenance_session(
 
 @router.post(
     "/{source_id}/maintenance-sessions/{session_id}/photos",
-    tags=["Maintenance"],
     response_model=MaintenancePhotoOut,
     status_code=status.HTTP_201_CREATED,
     summary="Upload inspection photograph to a maintenance session",

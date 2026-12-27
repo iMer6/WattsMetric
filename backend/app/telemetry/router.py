@@ -35,7 +35,6 @@ router: APIRouter = APIRouter()
 
 @router.get(
     "/test-profiles",
-    tags=["Test Profiles"],
     response_model=PaginatedResponse[TestProfileShortOut],
     summary="List saved simulation and calibration test profiles",
     description=(
@@ -81,7 +80,6 @@ async def list_test_profiles(
 
 @router.post(
     "/test-profiles",
-    tags=["Test Profiles"],
     response_model=TestProfileDetailOut,
     status_code=status.HTTP_201_CREATED,
     summary="Create a new calibration test profile",
@@ -111,7 +109,6 @@ async def create_test_profile(
 
 @router.get(
     "/test-profiles/{test_profile_id}",
-    tags=["Test Profiles"],
     response_model=TestProfileDetailOut,
     summary="Get test profile with full replay payload",
     description=(
@@ -139,7 +136,6 @@ async def get_test_profile(
 
 @router.post(
     "/{source_id}/devices/{iot_id}/measurements/batch",
-    tags=["Telemetry & Aggregates"],
     response_model=MeasurementBatchIngestResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Ingest buffered telemetry batch from ESP32",
@@ -170,7 +166,6 @@ async def ingest_telemetry_batch(
 
 @router.get(
     "/{source_id}/devices/{iot_id}/measurements",
-    tags=["Telemetry & Aggregates"],
     response_model=PaginatedResponse[MeasurementOut],
     summary="Query raw telemetry measurements for an IoT device",
     description=(
@@ -235,7 +230,6 @@ async def list_device_measurements(
 
 @router.get(
     "/{source_id}/aggregates",
-    tags=["Telemetry & Aggregates"],
     response_model=PaginatedResponse[TimeAggregateOut],
     summary="Query integrated energy and environmental time aggregates",
     description=(

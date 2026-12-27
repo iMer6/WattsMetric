@@ -30,7 +30,6 @@ router: APIRouter = APIRouter()
 
 @router.get(
     "",
-    tags=["Energy Sources"],
     response_model=PaginatedResponse[SourceShortOut],
     summary="List accessible energy generation sources",
     description=(
@@ -89,7 +88,6 @@ async def list_sources(
 
 @router.post(
     "",
-    tags=["Energy Sources"],
     response_model=SourceDetailOut,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new energy generation source",
@@ -131,7 +129,6 @@ async def create_source(
 
 @router.get(
     "/by-qr/{qr_code}",
-    tags=["Energy Sources"],
     response_model=SourceDetailOut,
     summary="Look up energy source by QR code (Mobile Field App)",
     description=(
@@ -164,7 +161,6 @@ async def get_source_by_qr(
 
 @router.get(
     "/{source_id}",
-    tags=["Energy Sources"],
     response_model=SourceDetailOut,
     summary="Get energy source details with connected IoT nodes",
     description=(
@@ -181,7 +177,6 @@ async def get_source_detail(
 
 @router.patch(
     "/{source_id}",
-    tags=["Energy Sources"],
     response_model=SourceDetailOut,
     summary="Update energy source metadata or status",
     description=(
@@ -217,7 +212,6 @@ async def update_source(
 
 @router.delete(
     "/{source_id}",
-    tags=["Energy Sources"],
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Archive (soft-delete) an energy source",
     description=(

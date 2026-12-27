@@ -22,7 +22,6 @@ router: APIRouter = APIRouter()
 
 @router.get(
     "/{source_id}/devices",
-    tags=["IoT Devices"],
     response_model=list[IoTDeviceOut],
     summary="List IoT devices installed at an energy source",
     description=(
@@ -43,7 +42,6 @@ async def list_source_devices(
 
 @router.post(
     "/{source_id}/devices",
-    tags=["IoT Devices"],
     response_model=IoTDeviceOut,
     status_code=status.HTTP_201_CREATED,
     summary="Commission a new ESP32 IoT node on an energy source",
@@ -76,7 +74,6 @@ async def commission_iot_device(
 
 @router.get(
     "/{source_id}/devices/{iot_id}",
-    tags=["IoT Devices"],
     response_model=IoTDeviceOut,
     summary="Get details of a specific ESP32 IoT device",
     description=(
@@ -93,7 +90,6 @@ async def get_iot_device_detail(
 
 @router.patch(
     "/{source_id}/devices/{iot_id}",
-    tags=["IoT Devices"],
     response_model=IoTDeviceOut,
     summary="Update ESP32 sensor configuration, firmware, or active status",
     description=(
@@ -121,7 +117,6 @@ async def update_iot_device(
 
 @router.delete(
     "/{source_id}/devices/{iot_id}",
-    tags=["IoT Devices"],
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Decommission (delete) an ESP32 IoT node",
     description=(
